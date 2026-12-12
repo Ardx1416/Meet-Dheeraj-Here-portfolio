@@ -595,8 +595,7 @@ bl.onclick=function(){setLook(looks[(lk+1)%3])};
 function toggleSpot(){var on=document.body.classList.toggle('flash');bs.textContent=on?'Lights on':'Flashlight';sfx.click(260)}
 bs.onclick=toggleSpot;
 var spot=$('#spot'),glow=$('#glow'),pv=$('#pv'),mx=0,my=0,qx=0,qy=0;
-addEventListener('pointermove',function(e){mx=e.clientX;my=e.clientY;spot.style.setProperty('--x',mx+'px');spot.style.setProperty('--y',my+'px');glow.style.setProperty('--x',mx+'px');glow.style.setProperty('--y',my+'px')},{passive:true});
-(function f(){qx+=(mx-qx)*.12;qy+=(my-qy)*.12;pv.style.left=qx+'px';pv.style.top=qy+'px';requestAnimationFrame(f)})();
+var pointerFrame=0;addEventListener('pointermove',function(e){mx=e.clientX;my=e.clientY;spot.style.setProperty('--x',mx+'px');spot.style.setProperty('--y',my+'px');glow.style.setProperty('--x',mx+'px');glow.style.setProperty('--y',my+'px');if(!pointerFrame)pointerFrame=requestAnimationFrame(function followPointer(){qx+=(mx-qx)*.22;qy+=(my-qy)*.22;pv.style.left=qx+'px';pv.style.top=qy+'px';if(Math.abs(mx-qx)+Math.abs(my-qy)>.5)pointerFrame=requestAnimationFrame(followPointer);else pointerFrame=0})},{passive:true});
 $$('#apps .card').forEach(function(c){c.addEventListener('mouseenter',function(){pv.style.background=c.dataset.g;pv.textContent=c.querySelector('h3').textContent;pv.classList.add('on');sfx.click(700)});c.addEventListener('mouseleave',function(){pv.classList.remove('on')})});
 document.addEventListener('pointerover',function(e){if(e.target.closest('.btn,.chip,.it'))sfx.click(900+Math.random()*400)});
 /* smooth scrolling */
@@ -607,33 +606,53 @@ function goTo(i){i=cl(i,0,N-1);smoothTo(secs[i].offsetTop)}
 document.addEventListener('click',function(e){var a=e.target.closest('[data-go]');if(a){e.preventDefault();goTo(+a.dataset.go)}});
 $('#nx').onclick=function(){goTo(cur+1)};$('#pvb').onclick=function(){goTo(cur-1)};
 
-/* Optional hands-free section-by-section portfolio tour.
-   User input always pauses the tour; it never traps manual scrolling. */
+/* Reliable hands-free section-by-section portfolio tour.
+   Uses live section positions and a deterministic index, rather than cached scroll measurements. */
 (function(){
- var play=$('#autoPlay'),speed=$('#autoSpeed'),timer=null,running=false;
+ var play=$('#autoPlay'),speed=$('#autoSpeed'),timer=null,running=false,tourIndex=0;
+ if(!play||!speed||!N)return;
  var settings={slow:{move:2600,hold:4200},normal:{move:1700,hold:3000},fast:{move:950,hold:1900}};
+ function barHeight(){var v=parseFloat(getComputedStyle(html).getPropertyValue('--bar'));return isFinite(v)?v:0}
+ function sectionTop(i){return Math.max(0,secs[i].getBoundingClientRect().top+window.scrollY-barHeight())}
+ function currentSection(){
+   var marker=window.scrollY+Math.min(window.innerHeight*.35,260),best=0;
+   for(var i=0;i<N;i++){if(sectionTop(i)<=marker+8)best=i;else break}
+   return best;
+ }
  function stop(){
-   running=false;if(timer)clearTimeout(timer);timer=null;
-   tok++;play.textContent='▶ Auto tour';play.setAttribute('aria-pressed','false');
+   running=false;if(timer)clearTimeout(timer);timer=null;tok++;
+   play.textContent='▶ Auto tour';play.setAttribute('aria-pressed','false');
  }
- function step(){
+ function schedule(){
    if(!running)return;
-   if(cur>=N-1){stop();return}
    var cfg=settings[speed.value]||settings.normal;
-   smoothTo(secs[cur+1].offsetTop,cfg.move);
-   timer=setTimeout(step,cfg.move+cfg.hold);
+   if(tourIndex>=N-1){stop();return}
+   tourIndex++;
+   smoothTo(sectionTop(tourIndex),cfg.move);
+   timer=setTimeout(function(){
+     if(!running)return;
+     // Re-measure in case responsive content or images changed section heights.
+     var actual=currentSection();
+     if(actual>tourIndex)tourIndex=actual;
+     if(tourIndex>=N-1){stop();return}
+     schedule();
+   },cfg.move+cfg.hold);
  }
- play.addEventListener('click',function(){
-   if(running){stop();return}
-   running=true;play.textContent='Ⅱ Pause tour';play.setAttribute('aria-pressed','true');
-   if(cur>=N-1)goTo(0);
+ play.addEventListener('click',function(e){
+   e.preventDefault();e.stopPropagation();
+   if(running){stop();return;}
+   tourIndex=currentSection();running=true;
+   play.textContent='Ⅱ Pause tour';play.setAttribute('aria-pressed','true');
+   if(tourIndex>=N-1){tourIndex=0;smoothTo(0,900);}
+   // Start the first move immediately, so the button never appears to do nothing.
    var cfg=settings[speed.value]||settings.normal;
-   timer=setTimeout(step,cfg.move+cfg.hold);
+   if(tourIndex<N-1){tourIndex++;smoothTo(sectionTop(tourIndex),cfg.move);}
+   timer=setTimeout(function(){if(!running)return;var actual=currentSection();if(actual>tourIndex)tourIndex=actual;schedule();},cfg.move+cfg.hold);
  });
  ['wheel','touchstart','pointerdown','keydown'].forEach(function(ev){
    addEventListener(ev,function(e){
      if(!running)return;
-     if(e.target.closest && e.target.closest('#autoControls'))return;
+     if(e.target&&e.target.closest&&e.target.closest('#autoControls'))return;
      stop();
    },{passive:true});
  });
@@ -745,7 +764,7 @@ function spideyTransition(scene,x,y){
 function frame(now){
  var W=innerWidth,H=innerHeight,narrow=W<820,k=narrow?.62:1;
  ss=reduce?scrollY:ss+(scrollY-ss)*.12;sv+=(cl((ss-lastSS)-sv,-18,18))*.16;lastSS=ss;
- var vc=ss+H/2,i=0;while(i<N-1&&vc>=cs[i+1])i++;
+ var vc=ss+H/2,i=0;while(i<N-1&&vc>=cs[i+1])i++;cur=i;
  if(i!==lastSoundSection){
    if(lastSoundSection>=0 && snd){sfx.noise(520,1900,.34,.035);if(secs[i] && secs[i].id==='certs'){setTimeout(function(){if(snd)sfx.thwip()},150)}}
    lastSoundSection=i;
@@ -807,8 +826,9 @@ function frame(now){
   }
   if(idx!==lastIdx){if(ready){spideyTransition(idx,x,y); }lastIdx=idx}
  }
- requestAnimationFrame(frame)}
-requestAnimationFrame(frame);
+ if(!document.hidden)requestAnimationFrame(frame)}
+if(!document.hidden)requestAnimationFrame(frame);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)requestAnimationFrame(frame)});
 $$('button',dots)[0].classList.add('on');
 })();
 </script>
